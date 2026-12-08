@@ -24,6 +24,7 @@ import {
 } from "react";
 import {
   Alert,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -47,7 +48,7 @@ type PresetId =
   | "cinema"
   | "podcast"
   | "custom";
-type TabId = "home" | "equalizer" | "library" | "about";
+type TabId = "home" | "equalizer" | "library" | "controls" | "about";
 
 type AudioSettings = {
   bass: number;
@@ -248,6 +249,27 @@ function Icon({
         <Rect x="17" y="13" width="4" height="7" rx="2" {...common} />
       </>
     ),
+    wifi: (
+      <>
+        <Path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0m-11 3a5 5 0 0 1 8 0" {...common} />
+        <Circle cx="12" cy="19" r="1" fill={color} stroke={color} />
+      </>
+    ),
+    bluetooth: (
+      <Path d="m7 7 10 10-5 5V2l5 5L7 17" {...common} />
+    ),
+    volume: (
+      <>
+        <Path d="M4 10v4h4l5 4V6l-5 4z" {...common} />
+        <Path d="M16 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12" {...common} />
+      </>
+    ),
+    settings: (
+      <>
+        <Circle cx="12" cy="12" r="3" {...common} />
+        <Path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.6a8 8 0 0 1-1.5.9l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.5-.9l-1.7.6-1.4-2.4 1.4-1.1a7 7 0 0 1 0-1.8l-1.4-1.1 1.4-2.4 1.7.6a8 8 0 0 1 1.5-.9l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.5.9l1.7-.6 1.4 2.4-1.4 1.1a7 7 0 0 1 0 1.7z" {...common} />
+      </>
+    ),
     spark: (
       <>
         <Path
@@ -324,6 +346,22 @@ function formatTime(seconds: number) {
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
+function openAndroidSettings(
+  action: string,
+  fallbackAction: string,
+  settingName: string,
+) {
+  void Linking.sendIntent(action).catch(() => {
+    void Linking.sendIntent(fallbackAction).catch((error: unknown) => {
+      const detail =
+        error instanceof Error
+          ? error.message
+          : "Open Android Settings and locate this setting manually.";
+      Alert.alert(`Couldn't open ${settingName}`, detail);
+    });
+  });
+}
+
 export default function App() {
   const audioContext = useMemo(
     () => new AudioContext({ latencyHint: "playback" }),
@@ -365,6 +403,17 @@ export default function App() {
     },
     [audioContext],
   );
+
+  const resetAudioGraph = useCallback(() => {
+    const graph = graphRef.current;
+    if (!graph) return;
+    graph.source.disconnect();
+    graph.bass.disconnect();
+    graph.voice.disconnect();
+    graph.treble.disconnect();
+    graph.output.disconnect();
+    graphRef.current = null;
+  }, []);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -461,20 +510,6 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [settings, isHydrated]);
 
-  useEffect(() => {
-    setIsLoaded(false);
-    setIsPlaying(false);
-    setPosition(0);
-    setDuration(0);
-    setErrorMessage("");
-    graphRef.current?.source.disconnect();
-    graphRef.current?.bass.disconnect();
-    graphRef.current?.voice.disconnect();
-    graphRef.current?.treble.disconnect();
-    graphRef.current?.output.disconnect();
-    graphRef.current = null;
-  }, [activeTrack?.id]);
-
   useEffect(
     () => () => {
       graphRef.current?.source.disconnect();
@@ -539,12 +574,16 @@ export default function App() {
         return;
       }
       audioRef.current?.pause();
+      resetAudioGraph();
       playOnLoadRef.current = autoplay;
       setActiveTrackId(track.id);
       setIsLoaded(false);
+      setIsPlaying(false);
       setPosition(0);
+      setDuration(0);
+      setErrorMessage("");
     },
-    [activeTrackId, audioContext, isLoaded, isPlaying],
+    [activeTrackId, audioContext, isLoaded, isPlaying, resetAudioGraph],
   );
 
   const handleAudioLoad = useCallback(() => {
@@ -655,10 +694,13 @@ export default function App() {
           style: "destructive",
           onPress: () => {
             audioRef.current?.pause();
+            resetAudioGraph();
             setTracks([]);
             setActiveTrackId(null);
             setIsLoaded(false);
             setIsPlaying(false);
+            setPosition(0);
+            setDuration(0);
             Promise.all(
               tracks.map((track) =>
                 FileSystem.deleteAsync(track.uri, { idempotent: true }),
@@ -672,21 +714,21 @@ export default function App() {
         },
       ],
     );
-  }, [tracks]);
+  }, [resetAudioGraph, tracks]);
 
   const handleTrackEnd = useCallback(() => {
     setIsPlaying(false);
     if (tracks.length > 1) skipTrack(1);
   }, [skipTrack, tracks.length]);
 
-  const title =
-    activeTab === "home"
-      ? "Your sound, your way"
-      : activeTab === "equalizer"
-        ? "Make it yours"
-        : activeTab === "library"
-          ? "Your collection"
-          : "A little about us";
+  const titles: Record<TabId, string> = {
+    home: "Your sound, your way",
+    equalizer: "Make it yours",
+    library: "Your collection",
+    controls: "Device shortcuts",
+    about: "A little about us",
+  };
+  const title = titles[activeTab];
 
   return (
     <SafeAreaView
@@ -786,6 +828,12 @@ export default function App() {
           />
         )}
 
+        {activeTab === "controls" && (
+          <ControlsScreen
+            onOpenEqualizer={() => setActiveTab("equalizer")}
+          />
+        )}
+
         {activeTab === "about" && <AboutScreen />}
       </ScrollView>
 
@@ -807,6 +855,12 @@ export default function App() {
           name="library"
           active={activeTab === "library"}
           onPress={() => setActiveTab("library")}
+        />
+        <TabButton
+          label="Control"
+          name="settings"
+          active={activeTab === "controls"}
+          onPress={() => setActiveTab("controls")}
         />
         <TabButton
           label="About"
@@ -1007,7 +1061,7 @@ function HomeScreen({
             <View style={styles.flexOne}>
               <Text style={styles.sectionTitle}>Output level</Text>
               <Text style={styles.sectionCaption}>
-                Boost carefully to avoid distortion
+                Sound Flux output only · boost carefully
               </Text>
             </View>
             <Text style={styles.valueText}>{Math.round(volume)}%</Text>
@@ -1113,7 +1167,7 @@ function EqualizerScreen({
         </View>
         <WaveMark playing={isPlaying} />
         <Text style={styles.eqHeroCaption}>
-          Changes are applied directly to the audio you're playing.
+          Changes apply to the local track playing in Sound Flux.
         </Text>
       </LinearGradient>
 
@@ -1205,8 +1259,9 @@ function EqualizerScreen({
         />
         <View style={styles.noticeBox}>
           <Text style={styles.noticeText}>
-            EQ is processed on your device. Strong boosts can cause clipping;
-            lower the output level if you hear distortion.
+            EQ is processed on your device and only affects audio played inside
+            Sound Flux. System-wide processing depends on Android and your
+            phone's audio effects. Strong boosts can cause distortion.
           </Text>
         </View>
       </View>
@@ -1428,8 +1483,9 @@ function AboutScreen() {
       </LinearGradient>
       <View style={styles.card}>
         <Text style={styles.eyebrow}>MADE WITH CARE</Text>
-        <Text style={styles.creatorName}>Sanny Kumar Sharma</Text>
-        <Text style={styles.creatorRole}>Creator · Sound Flux</Text>
+        <Text style={styles.creatorCredit}>
+          Made with ❤️ by Sanny Kumar Sharma
+        </Text>
         <View style={styles.aboutDivider} />
         <View style={styles.aboutPoint}>
           <Icon name="headphones" color={COLORS.accent} size={19} />
@@ -1445,10 +1501,147 @@ function AboutScreen() {
         </View>
         <View style={styles.aboutPoint}>
           <Icon name="spark" color={COLORS.orange} size={19} />
-          <Text style={styles.aboutPointText}>Sound Flux v1.0.0</Text>
+          <Text style={styles.aboutPointText}>Sound Flux v1.0.1</Text>
         </View>
       </View>
     </>
+  );
+}
+
+function ControlsScreen({
+  onOpenEqualizer,
+}: {
+  onOpenEqualizer: () => void;
+}) {
+  return (
+    <>
+      <LinearGradient
+        colors={["#1C2638", "#151A26"]}
+        style={styles.controlHero}
+      >
+        <View style={styles.controlHeroIcon}>
+          <Icon name="settings" color={COLORS.accent} size={25} />
+        </View>
+        <Text style={styles.controlHeroTitle}>Your device, one tap away.</Text>
+        <Text style={styles.controlHeroCaption}>
+          Open Android controls from Sound Flux. System settings remain managed
+          by your phone.
+        </Text>
+      </LinearGradient>
+
+      <View style={styles.card}>
+        <View style={styles.sectionHeaderInside}>
+          <View>
+            <Text style={styles.sectionTitle}>Phone settings</Text>
+            <Text style={styles.sectionCaption}>
+              Android opens the relevant control
+            </Text>
+          </View>
+        </View>
+        <ControlAction
+          icon="wifi"
+          title="Internet"
+          detail="Wi-Fi and mobile data controls"
+          onPress={() =>
+            openAndroidSettings(
+              "android.settings.panel.action.INTERNET_CONNECTIVITY",
+              "android.settings.WIRELESS_SETTINGS",
+              "Internet settings",
+            )
+          }
+        />
+        <ControlAction
+          icon="bluetooth"
+          title="Bluetooth"
+          detail="Connect or manage audio devices"
+          onPress={() =>
+            openAndroidSettings(
+              "android.settings.BLUETOOTH_SETTINGS",
+              "android.settings.SETTINGS",
+              "Bluetooth settings",
+            )
+          }
+        />
+        <ControlAction
+          icon="volume"
+          title="Volume"
+          detail="Open Android's volume panel"
+          onPress={() =>
+            openAndroidSettings(
+              "android.settings.panel.action.VOLUME",
+              "android.settings.SOUND_SETTINGS",
+              "volume controls",
+            )
+          }
+        />
+        <ControlAction
+          icon="headphones"
+          title="Sound enhancement"
+          detail="Look for Vivo audio effects in Sound settings"
+          onPress={() =>
+            openAndroidSettings(
+              "android.settings.SOUND_SETTINGS",
+              "android.settings.SETTINGS",
+              "sound settings",
+            )
+          }
+        />
+      </View>
+
+      <Pressable
+        accessibilityRole="button"
+        onPress={onOpenEqualizer}
+        style={styles.controlEqualizerButton}
+      >
+        <View style={styles.controlIcon}>
+          <Icon name="sliders" color={COLORS.accent} size={21} />
+        </View>
+        <View style={styles.flexOne}>
+          <Text style={styles.sectionTitle}>Sound Flux equalizer</Text>
+          <Text style={styles.sectionCaption}>
+            Adjust audio played inside Sound Flux
+          </Text>
+        </View>
+        <Icon name="next" color={COLORS.accent} size={18} />
+      </Pressable>
+
+      <View style={styles.noticeBox}>
+        <Text style={styles.noticeText}>
+          Android may require you to confirm or change a setting. Sound Flux
+          cannot directly switch mobile data or apply its EQ to other apps.
+        </Text>
+      </View>
+    </>
+  );
+}
+
+function ControlAction({
+  icon,
+  title,
+  detail,
+  onPress,
+}: {
+  icon: string;
+  title: string;
+  detail: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${title}. ${detail}`}
+      onPress={onPress}
+      style={styles.controlAction}
+    >
+      <View style={styles.controlIcon}>
+        <Icon name={icon} color={COLORS.accent} size={20} />
+      </View>
+      <View style={styles.flexOne}>
+        <Text style={styles.controlActionTitle}>{title}</Text>
+        <Text style={styles.controlActionDetail}>{detail}</Text>
+      </View>
+      <Icon name="next" color={COLORS.muted} size={17} />
+    </Pressable>
   );
 }
 
@@ -1793,7 +1986,7 @@ const styles = StyleSheet.create({
   },
   presetGrid: { flexDirection: "row", flexWrap: "wrap", gap: 9 },
   presetCard: {
-    width: "31.7%",
+    width: "30.5%",
     minHeight: 100,
     backgroundColor: "#171D29",
     borderWidth: 1,
@@ -1938,6 +2131,69 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
     overflow: "hidden",
   },
+  controlHero: {
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: "#2A3446",
+    padding: 18,
+  },
+  controlHeroIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 15,
+    backgroundColor: "#19312F",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  controlHeroTitle: {
+    color: COLORS.text,
+    fontSize: 18,
+    fontWeight: "700",
+    marginTop: 14,
+  },
+  controlHeroCaption: {
+    color: COLORS.muted,
+    fontSize: 11,
+    lineHeight: 17,
+    marginTop: 7,
+  },
+  controlAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 11,
+    borderTopWidth: 1,
+    borderTopColor: "#242B39",
+  },
+  controlIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    backgroundColor: "#19312F",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  controlActionTitle: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  controlActionDetail: {
+    color: COLORS.muted,
+    fontSize: 9,
+    marginTop: 4,
+  },
+  controlEqualizerButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 14,
+    marginTop: 14,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 18,
+  },
   aboutMark: { position: "absolute", top: 26, left: 23 },
   aboutKicker: {
     color: COLORS.accent,
@@ -1959,13 +2215,12 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     marginTop: 12,
   },
-  creatorName: {
+  creatorCredit: {
     color: COLORS.text,
-    fontSize: 19,
+    fontSize: 13,
     fontWeight: "700",
     marginTop: 12,
   },
-  creatorRole: { color: COLORS.muted, fontSize: 10, marginTop: 4 },
   aboutDivider: { height: 1, backgroundColor: "#293040", marginVertical: 15 },
   aboutPoint: {
     flexDirection: "row",
